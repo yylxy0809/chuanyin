@@ -1,0 +1,6 @@
+# 逐字节保存：不做换行转换（bin/cy.ps1 是带 BOM 的 CRLF；JSON 与脚本一律按生成时的样子）
+* -text
+# sh 启动器和 node 启动器固定 LF（Windows 上 autocrlf 也不能改它，否则 macOS / Linux 上 #!/bin/sh 起不来）
+plugins/cy/bin/cy text eol=lf
+plugins/cy/bin/cy-launch.mjs text eol=lf
+*.exe binary

@@ -1,0 +1,20 @@
+{
+  "name": "chuanyin",
+  "interface": {
+    "displayName": "传音"
+  },
+  "plugins": [
+    {
+      "name": "cy",
+      "source": {
+        "source": "local",
+        "path": "./plugins/cy"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

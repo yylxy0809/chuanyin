@@ -1,0 +1,38 @@
+{
+  "description": "传音（cy）钩子：会话登记、收信提示（WorkBuddy）。",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CODEBUDDY_PLUGIN_ROOT}/bin/cy\" hook --cy-client=workbuddy SessionStart",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CODEBUDDY_PLUGIN_ROOT}/bin/cy\" hook --cy-client=workbuddy UserPromptSubmit",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CODEBUDDY_PLUGIN_ROOT}/bin/cy\" hook --cy-client=workbuddy Stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

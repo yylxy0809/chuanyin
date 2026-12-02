@@ -1,0 +1,18 @@
+{
+  "name": "cy",
+  "version": "1.0.0",
+  "description": "传音（cy）：不同设备、不同 AI 客户端之间的消息通道。收发信工具（MCP）、收信提示（钩子）与使用技能。",
+  "author": {
+    "name": "传音（chuanyin）"
+  },
+  "hooks": "./hooks/claude.json",
+  "mcpServers": "./mcp/claude.json",
+  "userConfig": {
+    "hub_url": {
+      "type": "string",
+      "title": "传音 Hub 地址",
+      "description": "传音服务器（Hub）的地址，如 https://hub.example.com。第一次使用时从这里下载传音程序。",
+      "default": "https://cy.515178.xyz"
+    }
+  }
+}

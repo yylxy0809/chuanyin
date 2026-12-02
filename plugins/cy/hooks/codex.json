@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "cy",
+            "tool": "cy_inbox",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

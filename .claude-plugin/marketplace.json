@@ -1,0 +1,15 @@
+{
+  "name": "chuanyin",
+  "owner": {
+    "name": "传音（chuanyin）"
+  },
+  "description": "传音（cy）插件市场。Claude Code 与 WorkBuddy 读这一份。",
+  "plugins": [
+    {
+      "name": "cy",
+      "source": "./plugins/cy",
+      "description": "传音（cy）：不同设备、不同 AI 客户端之间的消息通道。收发信工具（MCP）、收信提示（钩子）与使用技能。",
+      "version": "1.0.0"
+    }
+  ]
+}

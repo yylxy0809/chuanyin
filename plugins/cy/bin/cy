@@ -1,0 +1,268 @@
+#!/bin/sh
+# cy 的薄启动器（macOS / Linux）。各客户端的插件里放的是它；真正的程序是
+# $CY_HOME/bin/versions/ 下带版本号的单文件 cy。只依赖 sh、curl 或 wget、sha256sum 或 shasum、gzip。
+#
+# 每次启动：
+#   1. 读指针 $CY_HOME/bin/current.json，指向的文件存在且大小对得上 → exec 它，参数原样转交。
+#      （完整的 sha256 只在下载时校验；设 CY_LAUNCHER_VERIFY=1 则每次启动都重新算一遍。）
+#   2. 否则安装：取安装锁（独占创建 install.lock，同时只有一个进程下载，其余进程等它完成后直接用）→
+#      读清单 → 选本机平台的产物 → 下载（可续传，失败重试 3 次）→ 校验 sha256 → 放到 versions/ →
+#      原子替换指针 → 清理指针没指着的旧文件。
+#      `cy hook …` 不等下载（钩子不能卡住客户端），程序还没装好时直接以 0 退出。
+#   3. 安装时顺手把自己复制到 $CY_HOME/bin/cy，给 `cy install` / `cy service install` 一个固定路径。
+#
+# 清单地址（http(s)、file:// 或本地路径；可以是目录）：环境变量 CY_DIST_URL → Hub 地址（CY_HUB_URL 或插件配置
+# CLAUDE_PLUGIN_OPTION_HUB_URL，取 <Hub>/dl/single-manifest.json）→ 启动器旁边的 cy.source 文件第一行 → 指针里记下的上次来源。
+#
+# 在 Windows 的 Git Bash / MSYS / Cygwin 里（WorkBuddy 用自带的 Git Bash 执行插件钩子）：同目录有 cy.exe 就直接转给它。布局与 packages/cli/src/lib/single.ts、launcher/cy-launcher.cs 一致。
+set -u
+
+MANIFEST_NAME="single-manifest.json"
+LOCK_STALE_MIN=15
+
+say() { printf 'cy: %s\n' "$*" >&2; }
+
+CY_HOME_DIR="${CY_HOME:-}"
+[ -n "$CY_HOME_DIR" ] || CY_HOME_DIR="$HOME/.cy"
+BIN_DIR="$CY_HOME_DIR/bin"
+VERSIONS_DIR="$BIN_DIR/versions"
+POINTER="$BIN_DIR/current.json"
+LOCK="$BIN_DIR/install.lock"
+
+# 启动器自己的位置（解开符号链接一层就够：插件里放的是普通文件）
+SELF="$0"
+case "$SELF" in */*) ;; *) SELF="$(command -v -- "$0" 2>/dev/null || echo "$0")" ;; esac
+SELF_DIR="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)"
+
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) [ -f "$SELF_DIR/cy.exe" ] && exec "$SELF_DIR/cy.exe" "$@" ;;
+esac
+
+# 从“每个键一行”的 JSON 里取一个标量字段：json_field <文件> <键>
+json_field() {
+  sed -n 's/^[[:space:]]*"'"$2"'"[[:space:]]*:[[:space:]]*"\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}[[:space:]]*$/\1/p' "$1" 2>/dev/null | head -n 1
+}
+
+file_size() {
+  # stat 只查元数据（GNU / busybox 用 -c，macOS / BSD 用 -f）。都不行才用 wc -c：
+  # busybox 的 wc 会把整个文件读一遍，一百多 MB 的程序每次启动要多花半秒以上。
+  stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null || wc -c <"$1" 2>/dev/null | tr -d ' '
+}
+
+sha256_of() {
+  # 从标准输入读：文件名里有反斜杠（如 Windows 路径）时 sha256sum 会在输出前加反斜杠转义，按文件名传会取错
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 <"$1" | cut -d' ' -f1
+  else say "找不到 sha256sum 或 shasum，无法校验"; return 1
+  fi
+}
+
+# 指针指向的可用文件（打印路径）；不可用则什么都不打印
+current_target() {
+  [ -f "$POINTER" ] || return 0
+  _file="$(json_field "$POINTER" file)"
+  _size="$(json_field "$POINTER" size)"
+  case "$_file" in ""|*/*) return 0 ;; esac
+  _full="$VERSIONS_DIR/$_file"
+  [ -f "$_full" ] && [ -x "$_full" ] || return 0
+  [ "$(file_size "$_full")" = "$_size" ] || return 0
+  if [ "${CY_LAUNCHER_VERIFY:-}" = "1" ]; then
+    [ "$(sha256_of "$_full")" = "$(json_field "$POINTER" sha256)" ] || return 0
+  fi
+  printf '%s\n' "$_full"
+}
+
+platform_tag() {
+  if [ -n "${CY_PLATFORM:-}" ]; then printf '%s\n' "$CY_PLATFORM"; return; fi
+  _os="$(uname -s)"; _arch="$(uname -m)"
+  case "$_arch" in x86_64|amd64) _arch=x64 ;; aarch64|arm64) _arch=arm64 ;; esac
+  case "$_os" in
+    Darwin) printf 'darwin-%s\n' "$_arch" ;;
+    Linux)
+      if ls /lib/ld-musl-* >/dev/null 2>&1; then printf 'linux-%s-musl\n' "$_arch"
+      else printf 'linux-%s\n' "$_arch"; fi ;;
+    *) printf '%s-%s\n' "$(printf '%s' "$_os" | tr '[:upper:]' '[:lower:]')" "$_arch" ;;
+  esac
+}
+
+is_http() { case "$1" in http://*|https://*) return 0 ;; *) return 1 ;; esac; }
+
+# Hub 地址：空值和没替换掉的 ${…} 占位不算
+hub_url() {
+  for _h in "${CY_HUB_URL:-}" "${CLAUDE_PLUGIN_OPTION_HUB_URL:-}"; do
+    case "$_h" in ""|'${'*) continue ;; esac
+    while :; do case "$_h" in */) _h="${_h%/}" ;; *) break ;; esac; done
+    printf '%s
+' "$_h"; return 0
+  done
+}
+
+resolve_source() {
+  _s="${CY_DIST_URL:-}"
+  if [ -z "$_s" ]; then
+    _hub="$(hub_url)"
+    if [ -n "$_hub" ]; then printf '%s/dl/single-manifest.json
+' "$_hub"; return 0; fi
+  fi
+  if [ -z "$_s" ] && [ -f "$SELF_DIR/cy.source" ]; then
+    _s="$(grep -v '^[[:space:]]*#' "$SELF_DIR/cy.source" | grep -v '^[[:space:]]*$' | head -n 1 | tr -d '\r')"
+  fi
+  [ -n "$_s" ] || _s="$(json_field "$POINTER" source)"
+  [ -n "$_s" ] || return 0
+  if is_http "$_s"; then
+    case "$_s" in */) _s="$_s$MANIFEST_NAME" ;; esac
+  else
+    case "$_s" in file://*) _s="${_s#file://}" ;; esac
+    [ -d "$_s" ] && _s="${_s%/}/$MANIFEST_NAME"
+  fi
+  printf '%s\n' "$_s"
+}
+
+sibling() { printf '%s/%s\n' "${1%/*}" "$2"; }
+
+# fetch <地址> <目标文件> [resume]：http 用 curl 或 wget（可续传），本地路径直接复制
+fetch() {
+  if is_http "$1"; then
+    if command -v curl >/dev/null 2>&1; then
+      if [ "${3:-}" = resume ]; then curl -fsSL --retry 2 -C - -o "$2" "$1"
+      else curl -fsSL --retry 2 -o "$2" "$1"; fi
+    elif command -v wget >/dev/null 2>&1; then
+      if [ "${3:-}" = resume ]; then wget -q -c -O "$2" "$1"
+      else wget -q -O "$2" "$1"; fi
+    else
+      say "找不到 curl 或 wget，无法下载"; return 1
+    fi
+  else
+    cp "$1" "$2"
+  fi
+}
+
+try_lock() {
+  # noclobber 下的重定向就是“独占创建”
+  if ( set -C; printf '%s %s\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$LOCK" ) 2>/dev/null; then
+    return 0
+  fi
+  # 残留的锁（超过 LOCK_STALE_MIN 分钟没人碰过）：删掉，下一轮再抢
+  if [ -n "$(find "$LOCK" -mmin +$LOCK_STALE_MIN 2>/dev/null)" ]; then rm -f "$LOCK"; fi
+  return 1
+}
+
+unlock() { rm -f "$LOCK"; }
+
+prune() {
+  for _f in "$VERSIONS_DIR"/*; do
+    [ -e "$_f" ] || continue
+    [ "$(basename "$_f")" = "$1" ] || rm -f "$_f" 2>/dev/null
+  done
+}
+
+self_copy() {
+  _dest="$BIN_DIR/cy"
+  [ "$SELF_DIR" = "$BIN_DIR" ] && return 0
+  if [ -f "$_dest" ] && cmp -s "$SELF" "$_dest"; then return 0; fi
+  cp "$SELF" "$_dest.tmp-$$" 2>/dev/null && chmod 755 "$_dest.tmp-$$" && mv -f "$_dest.tmp-$$" "$_dest"
+  rm -f "$_dest.tmp-$$" 2>/dev/null
+  return 0
+}
+
+# install <清单地址>：成功时打印可执行文件路径
+install_binary() {
+  _source="$1"
+  _tmp_manifest="$BIN_DIR/.manifest-$$"
+  if ! fetch "$_source" "$_tmp_manifest"; then rm -f "$_tmp_manifest"; say "读不到清单 $_source"; return 1; fi
+  _tag="$(platform_tag)"
+  # 清单里每个产物是一个不含嵌套的对象：压成一行后按 } 切开，找本机平台那一个
+  _flat="$(tr -d '\n\r\t ' <"$_tmp_manifest")"
+  rm -f "$_tmp_manifest"
+  case "$_flat" in *'"kind":"cy-single"'*) ;; *) say "清单不合法：$_source"; return 1 ;; esac
+  _version="$(printf '%s' "$_flat" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' | head -n 1)"
+  _obj="$(printf '%s' "$_flat" | tr '}' '\n' | grep '"platform":"'"$_tag"'"' | head -n 1)"
+  if [ -z "$_obj" ] || [ -z "$_version" ]; then say "清单里没有适合 $_tag 的程序"; return 1; fi
+  field() { printf '%s' "$_obj" | sed -n 's/.*"'"$1"'":"\{0,1\}\([^",]*\)"\{0,1\}.*/\1/p'; }
+  _name="$(field name)"; _sha="$(field sha256)"; _size="$(field size)"
+  _gz_name="$(field gzName)"; _gz_sha="$(field gzSha256)"; _gz_size="$(field gzSize)"
+  if [ -z "$_name" ] || [ ${#_sha} -ne 64 ] || [ -z "$_size" ]; then say "清单里的条目不完整"; return 1; fi
+
+  mkdir -p "$VERSIONS_DIR"
+  _file_name="cy-$_version-$(printf '%s' "$_sha" | cut -c1-12)"
+  _file="$VERSIONS_DIR/$_file_name"
+  if ! { [ -f "$_file" ] && [ "$(file_size "$_file")" = "$_size" ] && [ "$(sha256_of "$_file")" = "$_sha" ]; }; then
+    if [ -n "$_gz_name" ] && [ -n "$_gz_sha" ] && [ -n "$_gz_size" ] && command -v gzip >/dev/null 2>&1; then
+      _url="$(sibling "$_source" "$_gz_name")"; _part="$_file.gz.part"; _want_sha="$_gz_sha"; _want_size="$_gz_size"; _gz=1
+    else
+      _url="$(sibling "$_source" "$_name")"; _part="$_file.part"; _want_sha="$_sha"; _want_size="$_size"; _gz=0
+    fi
+    say "正在下载程序 $_version（$((_want_size / 1048576)) MB）…"
+    _ok=0; _attempt=0
+    while [ $_attempt -lt 3 ]; do
+      _attempt=$((_attempt + 1))
+      if [ -f "$_part" ] && [ "$(file_size "$_part")" -gt "$_want_size" ]; then rm -f "$_part"; fi
+      if [ -f "$_part" ] && [ "$(file_size "$_part")" = "$_want_size" ]; then :
+      else fetch "$_url" "$_part" resume || { sleep "$_attempt"; continue; }
+      fi
+      if [ "$(file_size "$_part")" != "$_want_size" ]; then sleep "$_attempt"; continue; fi
+      if [ "$(sha256_of "$_part")" != "$_want_sha" ]; then
+        rm -f "$_part"; say "校验和不匹配，已丢弃下载的文件"; sleep "$_attempt"; continue
+      fi
+      _ok=1; break
+    done
+    if [ $_ok -ne 1 ]; then say "下载 $_url 失败"; return 1; fi
+    _new="$_file.new-$$"
+    if [ $_gz -eq 1 ]; then
+      if ! gzip -dc "$_part" >"$_new"; then rm -f "$_new" "$_part"; say "解压失败"; return 1; fi
+      rm -f "$_part"
+      if [ "$(sha256_of "$_new")" != "$_sha" ]; then rm -f "$_new"; say "解压后的校验和不匹配"; return 1; fi
+    else
+      mv -f "$_part" "$_new"
+    fi
+    chmod 755 "$_new" && mv -f "$_new" "$_file" || { rm -f "$_new"; say "写入 $_file 失败"; return 1; }
+  fi
+  # 指针：先写临时文件再改名（原子替换）
+  _ptr_tmp="$POINTER.tmp-$$"
+  {
+    printf '{\n  "schema": 1,\n  "version": "%s",\n  "file": "%s",\n' "$_version" "$_file_name"
+    printf '  "sha256": "%s",\n  "size": %s,\n  "source": "%s",\n' "$_sha" "$_size" "$_source"
+    printf '  "installedAt": "%s"\n}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } >"$_ptr_tmp" && mv -f "$_ptr_tmp" "$POINTER" || { rm -f "$_ptr_tmp"; say "写指针失败"; return 1; }
+  prune "$_file_name"
+  self_copy
+  printf '%s\n' "$_file"
+}
+
+ensure_installed() {
+  _src="$(resolve_source)"
+  if [ -z "$_src" ]; then
+    say "还没有安装程序，也不知道去哪里下载：请在插件设置里填写 Hub 地址（或设置环境变量 CY_HUB_URL），然后重启客户端。"
+    return 1
+  fi
+  case "$_src" in
+    http://*.invalid/*|https://*.invalid/*|http://*.invalid:*|https://*.invalid:*)
+      say "插件里的 Hub 地址还是占位值（$_src）：请在插件设置里填写你们的 Hub 地址（或设置环境变量 CY_HUB_URL），然后重启客户端。"
+      return 1 ;;
+  esac
+  mkdir -p "$BIN_DIR" || return 1
+  _waited=0; _told=0; _limit="${CY_LAUNCHER_WAIT_SEC:-600}"
+  while :; do
+    _t="$(current_target)"
+    if [ -n "$_t" ]; then printf '%s\n' "$_t"; return 0; fi
+    if try_lock; then
+      trap 'unlock; exit 130' INT TERM HUP
+      _t="$(current_target)"
+      if [ -z "$_t" ]; then _t="$(install_binary "$_src")"; _rc=$?; else _rc=0; fi
+      unlock
+      [ $_rc -eq 0 ] && [ -n "$_t" ] || return 1
+      printf '%s\n' "$_t"; return 0
+    fi
+    if [ "$_waited" -ge "$_limit" ]; then say "等另一个进程安装程序超时（$LOCK）"; return 1; fi
+    if [ $_told -eq 0 ]; then _told=1; say "另一个进程正在安装程序，等它完成…"; fi
+    sleep 1; _waited=$((_waited + 1))
+  done
+}
+
+TARGET="$(current_target)"
+if [ -z "$TARGET" ]; then
+  [ "${1:-}" = "hook" ] && exit 0
+  TARGET="$(ensure_installed)" || exit 127
+  [ -n "$TARGET" ] || exit 127
+fi
+CY_LAUNCHER="$SELF" exec "$TARGET" "$@"

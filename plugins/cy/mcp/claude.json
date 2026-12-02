@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "cy": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/cy",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "CY_CLIENT": "claude-code",
+        "CY_HUB_URL": "${user_config.hub_url}"
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "cy": {
+      "command": "./bin/cy",
+      "args": [
+        "mcp"
+      ],
+      "cwd": ".",
+      "env": {
+        "CY_CLIENT": "codex"
+      }
+    }
+  }
+}
