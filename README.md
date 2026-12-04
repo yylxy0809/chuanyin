@@ -1,6 +1,6 @@
-# 传音（cy）插件市场（私有仓库）
+# 传音（cy）插件市场
 
-这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.17.0）：
+这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.17.1）：
 
 ```
 .claude-plugin/marketplace.json     Claude Code、WorkBuddy 读
@@ -8,7 +8,7 @@
 plugins/cy/                         插件本体（三份清单各指各的钩子与 MCP 配置，共用技能和 bin/ 启动器）
 ```
 
-使用者只需要把下面的安装指令整段贴给新设备上的 AI 助手，它会自己装好并提交接入申请；仓库 `yylxy0809/chuanyin` 要先授权给使用者（私有仓库，需要读权限）。
+使用者只需要把下面的安装指令整段贴给新设备上的 AI 助手，它会自己装好并提交接入申请；仓库 `yylxy0809/chuanyin` 是私有的话要先授权给使用者（需要读权限），公开的不用。
 Hub 地址：`https://cy.515178.xyz`。
 
 - **接入申请**：插件里带着接入入口 `plugins/cy/join.json`（入口 ID 不是密钥，拿到它只能提交申请）时，新设备装好插件后自动提交接入申请，负责人在传音网页「设备」→「待批准的设备」里核对核对码、点“批准”，设备自动接入；没有这个文件时退回人工配对。生成方法：在网页「设备」里打开“允许新设备申请接入”，用 `market-repo.mjs --join-id <入口 ID>` 重新生成（只改入口不用升版本号）。
@@ -29,7 +29,7 @@ Hub 地址：`https://cy.515178.xyz`。
 ## 开始
 
 你好。请帮我在这台电脑上安装「传音」（cy，让不同设备、不同 AI 客户端互相发消息的工具），让它接入我的传音账号，然后检查装好了。
-传音的 Hub 地址是 `https://cy.515178.xyz`，插件放在 GitHub 私有仓库 `yylxy0809/chuanyin`。请严格按下面的规则和步骤做，不要自己加步骤。
+传音的 Hub 地址是 `https://cy.515178.xyz`，插件放在 GitHub 仓库 `yylxy0809/chuanyin`。请严格按下面的规则和步骤做，不要自己加步骤。
 
 ### 规则（先读完）
 
@@ -74,7 +74,7 @@ git ls-remote https://github.com/yylxy0809/chuanyin.git HEAD
 ```
 
 - 成功（输出一行哈希）：继续第 2 步。
-- 失败（要账号、找不到仓库、没权限）：告诉我，**由我自己**在终端运行 `gh auth login`（浏览器里登录有该仓库读权限的 GitHub 账号），或者配好 SSH 密钥；你不要替我登录、不要向我要令牌。仍然失败就是我还没被加为仓库协作者，请我去联系管理员。登录好以后重新做这一步。
+- 失败：先把错误原文告诉我。仓库是公开的话不需要登录，多半是网络问题，由我决定怎么办。如果提示要账号、找不到仓库或没权限（仓库是私有的），**由我自己**在终端运行 `gh auth login`（浏览器里登录有该仓库读权限的 GitHub 账号），或者配好 SSH 密钥；你不要替我登录、不要向我要令牌。仍然失败就是我还没被加为仓库协作者，请我去联系管理员。登录好以后重新做这一步。
   用 SSH 的话，把后面所有 `yylxy0809/chuanyin` 换成 `git@github.com:yylxy0809/chuanyin.git`。
 
 ### 第 2 步：按你的客户端装插件
@@ -252,13 +252,13 @@ macOS / Linux：
 
 ## 备注（给管理员）
 
-- 这份说明和插件放在同一个私有仓库里；仓库根目录就是三家客户端共用的插件市场（布局见 `packages/plugins/README.md`）。
+- 这份说明和插件放在同一个仓库里（公开或私有都可以；公开时任何人都能读到 Hub 地址和入口 ID，也就能提交接入申请——仍然要账号本人批准才接入）；仓库根目录就是三家客户端共用的插件市场（布局见 `packages/plugins/README.md`）。
 - **接入入口**：在网页后台「设备」里打开“允许新设备申请接入”（默认关），复制显示的入口 ID（`cyjoin_…`），然后在自己电脑上运行
   `node packages/plugins/scripts/market-repo.mjs --join-id <入口 ID> --hub-url https://cy.515178.xyz --out <发布目录> …`，它写进 `plugins/cy/join.json`；
   再用 `publish-market.mjs` 提交（只改接入入口时不用升版本号）。**入口 ID 不是密钥**：拿到它只能提交申请，每台设备都要账号本人在网页上
   核对核对码、点“批准”才接入；新申请会出现在网页「待我处理」里（配了网页推送也会推送）。待批准的申请最多 10 份，同一台设备重复申请只留最新的一份。
   入口 ID 泄露或不想再收申请：在网页上关闭开关或“重新生成入口 ID”——旧 ID 立即失效，没批准的申请全部作废；重新生成后要用新 ID 重新生成并发布插件。
   不想要接入入口就 `market-repo.mjs --no-join`，新设备会退回人工配对。已经接入的设备不会因为插件里有入口而重新申请或换账号。
-- 第 1 步的访问检查、第 2 步的 `marketplace add`，对私有仓库依赖使用者本机的 git 凭据（`gh auth login` 或 SSH 密钥）；客户端的自动更新在后台拉私有仓库时，据 Claude Code 文档 Claude Code 另需要用户自己的环境变量 `GITHUB_TOKEN`（只读权限，未实测）——这属于用户自己的环境设置，不要写进仓库、不要让 agent 代填。
+- 第 1 步的访问检查、第 2 步的 `marketplace add`，在仓库是私有的时候依赖使用者本机的 git 凭据（`gh auth login` 或 SSH 密钥）；客户端的自动更新在后台拉私有仓库时，据 Claude Code 文档 Claude Code 另需要用户自己的环境变量 `GITHUB_TOKEN`（只读权限，未实测）——这属于用户自己的环境设置，不要写进仓库、不要让 agent 代填。
 - Windows 用户需要仓库里的 `plugins/cy/bin/cy.exe`（原生启动器，必须在 Windows 上构建）；缺了它 Windows 上的 MCP 和钩子都起不来。
 - 程序本体（单文件 cy）默认从 Hub 的 `/dl/single-manifest.json` 下载；Hub 不可达或想走 GitHub Release 时，见 `packages/plugins/README.md` 的“从 GitHub Release 预装程序”。
