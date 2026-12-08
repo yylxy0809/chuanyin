@@ -1,6 +1,6 @@
 # 传音（cy）插件市场
 
-这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.3）：
+这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.4）：
 
 ```
 .claude-plugin/marketplace.json     Claude Code、WorkBuddy 读
