@@ -1,6 +1,6 @@
 # 传音（cy）插件市场
 
-这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.17.1）：
+这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.3）：
 
 ```
 .claude-plugin/marketplace.json     Claude Code、WorkBuddy 读
@@ -116,6 +116,8 @@ d="$(mktemp -d)" && curl -fsSL -o "$d/cy-dsh.tgz" https://cy.515178.xyz/dl/cy-ds
 ```
 
 装完插件请我**完全退出并重新打开客户端**（WorkBuddy、Codex、DSH 桌面端同理），重新打开后我会把这段话再贴一次。传音程序（约 90 MB）会在重开后第一次启动时自动下载并校验；**插件里带着接入入口（`plugins/cy/join.json`）时，它还会自动向我的账号提交接入申请**。第一次可能要等一会儿。
+
+**macOS**：目前没有免装 Node 的传音程序，插件会自动改用 Node 版（约 2 MB，装在 `~/.cy/releases`），所以这台电脑要先有 **Node 24 或更新版本**。装插件之前先运行 `node -v` 看一下：没有或版本低于 24，就先停下来告诉我去 https://nodejs.org 安装，不要替我装。重新打开客户端后如果传音的工具报“需要 Node 24”，也是这个原因。
 
 ### 第 3 步（备用）：没有插件机制时，用 Hub 的一行安装器
 

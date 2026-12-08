@@ -27,7 +27,7 @@
 // Hub 地址取 `<Hub>/dl/single-manifest.json`（契约的 `DIST_PATHS.singleManifest`；`/dl/manifest.json` 是 tgz 发布件清单，不是这里读的）。
 /* global AbortSignal */
 import { Buffer } from "node:buffer";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -36,9 +36,9 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
-import { createGunzip } from "node:zlib";
+import { createGunzip, gunzipSync } from "node:zlib";
 
-export const LAUNCHER_VERSION = "1.17.0";
+export const LAUNCHER_VERSION = "1.19.3";
 export const MANIFEST_KIND = "cy-single";
 export const SINGLE_MANIFEST_PATH = "/dl/single-manifest.json";
 export const SINGLE_MANIFEST_FILENAME = "single-manifest.json";
@@ -505,6 +505,369 @@ async function install(paths, source, o) {
   return { path: file, version: manifest.version, sha256: art.sha256, source, downloaded: true };
 }
 
+// ───────────────────────── 没有单文件程序的系统：改用 Node 发布包 ─────────────────────────
+//
+// 单文件程序只为部分平台构建（目前是 Windows）。别的系统（macOS 等）上，启动器自己就跑在 Node 里，
+// 所以直接用 Hub 的 tgz 发布包（`/dl/manifest.json`，与一行安装器装的是同一套 `<CY_HOME>/releases/<版本>` +
+// `releases/current` 布局）：下载、校验 sha256、用内置的解压（不依赖系统 tar）、切 current。
+// 之后 `cy upgrade` 走发布包形态照常升级。机器上已经有发布包安装（一行安装器装的）而没有单文件程序时，
+// 也直接用它，不再另下一套——同一台电脑上不该有两套传音。
+
+const MIN_NODE_MAJOR = 24;
+const RELEASE_MANIFEST_NAME = "manifest.json";
+const CLI_ENTRY = "cli/index.mjs";
+/** 角色 → 发布目录内的入口（与单文件引导脚本 bootstrap.cjs 的 ROLE_ENTRY 一致）。 */
+const RELEASE_ROLE_ENTRY = {
+  mcp: "mcp/index.mjs",
+  hook: "hooks-claude/index.mjs",
+  cyd: "cyd/index.mjs",
+};
+const WRAPPER_TAG = "# cy-installer-wrapper";
+const JOIN_FILE = "join.json";
+const AUTO_JOIN_TIMEOUT_MS = 30 * 1000;
+
+function nodeMajor(o = {}) {
+  return o.nodeMajor ?? Number(process.versions.node.split(".")[0]);
+}
+
+/** 已安装的发布包（`releases/current/cli/index.mjs` 在）；没有返回 null。 */
+export function releaseTarget(cyHome, nodePath = process.execPath) {
+  const dir = path.join(cyHome, "releases", "current");
+  if (!fs.existsSync(path.join(dir, ...CLI_ENTRY.split("/")))) return null;
+  let version = "unknown";
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, RELEASE_MANIFEST_NAME), "utf8"));
+    if (typeof m?.version === "string") version = m.version;
+  } catch {
+    // 版本只用于显示
+  }
+  return { kind: "release", path: nodePath, dir, version };
+}
+
+/**
+ * 把“程序 + 参数”变成真正要执行的命令。单文件程序：`<程序> <参数…>`；
+ * 发布包：`node <入口> <其余参数…>`，第一个参数是 mcp / hook / cyd 时用对应入口，其余交给命令行。
+ */
+export function commandFor(target, argv) {
+  if (target?.kind !== "release") return [target.path, argv];
+  const entry = RELEASE_ROLE_ENTRY[argv[0]];
+  const rest = entry ? argv.slice(1) : argv;
+  return [
+    target.path,
+    [
+      "--disable-warning=ExperimentalWarning",
+      path.join(target.dir, ...(entry ?? CLI_ENTRY).split("/")),
+      ...rest,
+    ],
+  ];
+}
+
+async function readJson(source, fetchFn) {
+  if (isHttp(source)) {
+    const res = await fetchFn(source, {
+      signal: AbortSignal.timeout(15_000),
+      headers: { "user-agent": "cy-launcher" },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return JSON.parse(await res.text());
+  }
+  return JSON.parse(await fsp.readFile(source, "utf8"));
+}
+
+const SAFE_NAME_RE = /^[0-9A-Za-z][0-9A-Za-z._+-]*$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+/** tgz 发布包清单里本机平台的条目（musl 的 Linux 没有单独的 tgz，用 linux-<cpu> 的）。 */
+export function pickReleaseArtifact(raw, tag) {
+  if (!raw || typeof raw !== "object") throw new Error("不是 JSON 对象");
+  if (typeof raw.version !== "string" || !SAFE_NAME_RE.test(raw.version))
+    throw new Error("version 不合法");
+  if (!Array.isArray(raw.artifacts)) throw new Error("没有 artifacts");
+  const tags = tag.endsWith("-musl") ? [tag, tag.slice(0, -"-musl".length)] : [tag];
+  for (const t of tags) {
+    const a = raw.artifacts.find((x) => x && x.platform === t);
+    if (!a) continue;
+    if (
+      typeof a.name !== "string" ||
+      !SAFE_NAME_RE.test(a.name) ||
+      typeof a.sha256 !== "string" ||
+      !SHA256_RE.test(a.sha256.toLowerCase()) ||
+      !Number.isInteger(a.size) ||
+      a.size <= 0
+    ) {
+      throw new Error("artifacts 里本机平台的条目不合法（name/sha256/size）");
+    }
+    return {
+      version: raw.version,
+      name: a.name,
+      sha256: a.sha256.toLowerCase(),
+      size: a.size,
+    };
+  }
+  return null;
+}
+
+/** 解压 tgz（ustar 的普通文件与目录）到 dest；路径越界的条目直接报错。返回文件数。 */
+export async function extractTgz(file, dest) {
+  const tar = gunzipSync(await fsp.readFile(file));
+  const text = (b) => {
+    const i = b.indexOf(0);
+    return b.subarray(0, i < 0 ? b.length : i).toString("utf8");
+  };
+  const root = path.resolve(dest);
+  let n = 0;
+  for (let off = 0; off + 512 <= tar.length;) {
+    const h = tar.subarray(off, off + 512);
+    if (h.every((x) => x === 0)) break;
+    const size = Number.parseInt(text(h.subarray(124, 136)).trim() || "0", 8);
+    if (!Number.isFinite(size) || size < 0) throw new Error("发布包里有损坏的条目");
+    const type = String.fromCharCode(h[156] || 48);
+    const prefix = text(h.subarray(345, 500));
+    const name = (prefix ? `${prefix}/` : "") + text(h.subarray(0, 100));
+    const body = tar.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+    if (type !== "0" && type !== "5") continue;
+    const out = path.resolve(root, name);
+    if (out !== root && !out.startsWith(root + path.sep))
+      throw new Error(`发布包里有越界的路径：${name}`);
+    if (type === "5") {
+      await fsp.mkdir(out, { recursive: true });
+      continue;
+    }
+    if (body.length !== size) throw new Error("发布包不完整");
+    await fsp.mkdir(path.dirname(out), { recursive: true });
+    await fsp.writeFile(out, body);
+    n += 1;
+  }
+  return n;
+}
+
+/** 把 `releases/current` 指到 <版本>（POSIX：相对符号链接、原子替换；Windows：目录联接）。 */
+async function switchCurrent(releasesDir, version, platform) {
+  const current = path.join(releasesDir, "current");
+  let st = null;
+  try {
+    st = await fsp.lstat(current);
+  } catch {
+    // 还没有
+  }
+  if (st && !st.isSymbolicLink()) {
+    // 真实目录（不是链接）：改名保留，不删
+    await fsp.rename(current, path.join(releasesDir, `current.legacy-${Date.now()}`));
+    st = null;
+  }
+  if (platform === "win32") {
+    if (st) await fsp.rm(current, { force: true });
+    await fsp.symlink(path.join(releasesDir, version), current, "junction");
+    return;
+  }
+  const tmp = path.join(releasesDir, `.current-new-${process.pid}`);
+  await fsp.rm(tmp, { force: true });
+  await fsp.symlink(version, tmp);
+  await fsp.rename(tmp, current);
+}
+
+const shQuote = (s) => `'${s.split("'").join(`'"'"'`)}'`;
+
+/** macOS / Linux：在 `<CY_HOME>/bin/cy` 放一个包装脚本（与一行安装器放的是同一个，`cy upgrade` 等命令靠它）。 */
+async function writeCyWrapper(o, nodePath) {
+  if (o.platform === "win32") return;
+  const file = path.join(o.paths.binDir, "cy");
+  try {
+    if (!(await fsp.readFile(file, "utf8")).includes(WRAPPER_TAG)) return; // 不是我们生成的：不覆盖
+  } catch (e) {
+    if (e.code !== "ENOENT") return;
+  }
+  const entry = path.join(o.cyHome, "releases", "current", ...CLI_ENTRY.split("/"));
+  const text =
+    `#!/bin/sh\n${WRAPPER_TAG}（由传音插件的启动器生成）\n` +
+    `CY_HOME="\${CY_HOME:-${o.cyHome}}" exec ${shQuote(nodePath)} ${shQuote(entry)} "$@"\n`;
+  await fsp.mkdir(o.paths.binDir, { recursive: true });
+  const tmp = `${file}.new-${process.pid}`;
+  await fsp.writeFile(tmp, text, { mode: 0o755 });
+  await fsp.chmod(tmp, 0o755);
+  await fsp.rename(tmp, file);
+}
+
+/**
+ * 安装 Node 发布包（调用时拿着安装锁）。`source` 是单文件清单的地址，发布包清单就在它旁边。
+ * 返回 { kind:"release", path, dir, version, downloaded:true }。
+ */
+async function installRelease(o, source) {
+  const tag = platformTag(o.env, o.platform);
+  if (nodeMajor(o) < MIN_NODE_MAJOR) {
+    throw new LaunchError(
+      "node-too-old",
+      `Hub 上没有适合本机（${tag}）的免装 Node 程序，改用 Node 版需要 Node ${MIN_NODE_MAJOR} 或更新版本（现在是 ${process.version}）：请先升级 Node（https://nodejs.org），再重新打开客户端`,
+    );
+  }
+  const manifestUrl = siblingOf(source, RELEASE_MANIFEST_NAME);
+  let art;
+  try {
+    art = pickReleaseArtifact(await readJson(manifestUrl, o.fetchFn), tag);
+  } catch (e) {
+    throw new LaunchError("manifest-fetch", `读不到可用的 ${manifestUrl}：${e.message}`, {
+      cause: e,
+    });
+  }
+  if (!art) {
+    throw new LaunchError(
+      "no-platform",
+      `Hub 上既没有适合本机（${tag}）的免装 Node 程序，也没有这个平台的 Node 发布包`,
+    );
+  }
+  const releasesDir = path.join(o.cyHome, "releases");
+  await fsp.mkdir(releasesDir, { recursive: true });
+  const url = siblingOf(manifestUrl, art.name);
+  const part = path.join(releasesDir, `.dl-${art.name}.part`);
+  o.log(`正在下载传音 ${art.version}（Node 版，${(art.size / 1048576).toFixed(1)} MB）…`);
+  const touch = () => fs.utimes(o.paths.lock, new Date(), new Date(), () => {});
+  let last;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await fetchTo(url, part, art.size, o.fetchFn, touch);
+      const got = (await fsp.stat(part)).size;
+      if (got !== art.size)
+        throw new LaunchError("download", `下载不完整：${got}/${art.size} 字节`);
+      const gotSha = await sha256File(part);
+      if (gotSha !== art.sha256) {
+        await fsp.rm(part, { force: true });
+        throw new LaunchError(
+          "checksum",
+          `校验和不匹配（应为 ${art.sha256}，实际 ${gotSha}），已丢弃下载的文件`,
+        );
+      }
+      last = undefined;
+      break;
+    } catch (e) {
+      last = e;
+      if (attempt < 2) await sleep(o.retryDelayMs * (attempt + 1));
+    }
+  }
+  if (last) {
+    await fsp.rm(part, { force: true }).catch(() => {});
+    const code = last instanceof LaunchError ? last.code : "download";
+    throw new LaunchError(code, `从 ${url} 下载失败：${last.message}`, { cause: last });
+  }
+  const staging = path.join(releasesDir, `.staging-${art.version}-${process.pid}`);
+  const dest = path.join(releasesDir, art.version);
+  try {
+    await fsp.rm(staging, { recursive: true, force: true });
+    await extractTgz(part, staging);
+    if (!fs.existsSync(path.join(staging, ...CLI_ENTRY.split("/"))))
+      throw new LaunchError("release-invalid", "发布包里没有 cli/index.mjs，已丢弃");
+    await fsp.rm(dest, { recursive: true, force: true });
+    await fsp.rename(staging, dest);
+    await switchCurrent(releasesDir, art.version, o.platform);
+  } catch (e) {
+    await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
+    if (e instanceof LaunchError) throw e;
+    throw new LaunchError("release-install", `安装 Node 版传音失败：${e.message}`, { cause: e });
+  } finally {
+    await fsp.rm(part, { force: true }).catch(() => {});
+  }
+  await writeCyWrapper(o, process.execPath).catch(() => {});
+  const target = releaseTarget(o.cyHome);
+  if (!target)
+    throw new LaunchError("release-install", "切换后找不到 releases/current/cli/index.mjs");
+  return { ...target, downloaded: true };
+}
+
+/** 已经能用的程序：单文件程序优先；没有就看发布包（Node 够新才算）。 */
+async function usableTarget(o) {
+  const cur = await currentTarget(o.paths, { verify: o.verify });
+  if (cur) return cur;
+  return nodeMajor(o) >= MIN_NODE_MAJOR ? releaseTarget(o.cyHome) : null;
+}
+
+/** 启动器旁边或上一级（插件根）的接入入口文件；没有返回 null。 */
+function findJoinFile(launcherDir) {
+  if (!launcherDir) return null;
+  for (const f of [
+    path.join(launcherDir, JOIN_FILE),
+    path.join(path.dirname(launcherDir), JOIN_FILE),
+  ]) {
+    try {
+      if (fs.statSync(f).isFile()) return f;
+    } catch {
+      // 看下一个
+    }
+  }
+  return null;
+}
+
+function pairState(cyHome) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(cyHome, "config.json"), "utf8");
+  } catch (e) {
+    return e?.code === "ENOENT" ? "unpaired" : "unknown";
+  }
+  try {
+    const c = JSON.parse(text);
+    if (!c || typeof c !== "object") return "unknown";
+    return typeof c.deviceToken === "string" && c.deviceToken !== "" ? "paired" : "unpaired";
+  } catch {
+    return "unknown";
+  }
+}
+
+function joinState(cyHome) {
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(cyHome, "join-pending.json"), "utf8"));
+    return p && p.v === 1 && typeof p.state === "string" ? p.state : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 发布包形态下 MCP 启动时的接入申请：与单文件引导脚本（bootstrap.cjs 的 autoJoin）同一套规则——
+ * 本机还没配对、启动器旁有 join.json 时提交 / 查询一次；还在等批准就留一个后台进程接着等。
+ * 已配对或配置读不了的设备一律不动。不抛异常。
+ */
+export function autoJoinRelease(target, o) {
+  const file = findJoinFile(o.launcherDir);
+  if (file === null) return { attempted: false, enrolled: false, reason: "no-file" };
+  const before = pairState(o.cyHome);
+  if (before !== "unpaired") return { attempted: false, enrolled: false, reason: before };
+  const env = { ...o.env, CY_HOME: o.cyHome };
+  const runSync = o.spawnSyncFn ?? spawnSync;
+  try {
+    fs.mkdirSync(o.cyHome, { recursive: true });
+    const [cmd, args] = commandFor(target, ["join", "--file", file, "--auto", "--no-start"]);
+    runSync(cmd, args, {
+      cwd: o.cyHome,
+      env,
+      stdio: ["ignore", 2, 2],
+      timeout: AUTO_JOIN_TIMEOUT_MS,
+      windowsHide: true,
+    });
+  } catch {
+    // 起不来：当没成功
+  }
+  if (pairState(o.cyHome) === "paired")
+    return { attempted: true, enrolled: true, reason: "enrolled" };
+  const st = joinState(o.cyHome);
+  if (st !== "pending" && st !== "approved")
+    return { attempted: true, enrolled: false, reason: st ?? "failed" };
+  try {
+    const [cmd, args] = commandFor(target, ["join", "--wait", "--auto"]);
+    const child = (o.spawnFn ?? spawn)(cmd, args, {
+      cwd: o.cyHome,
+      env,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.on?.("error", () => {});
+    child.unref?.();
+  } catch {
+    // 下次启动会接着查
+  }
+  return { attempted: true, enrolled: false, reason: "pending" };
+}
+
 function defaults(o = {}) {
   const env = o.env ?? process.env;
   const platform = o.platform ?? process.platform;
@@ -520,6 +883,7 @@ function defaults(o = {}) {
     waitMs: o.waitMs ?? (Number(envValue(env, "CY_LAUNCHER_WAIT_SEC")) || 600) * 1000,
     retryDelayMs: o.retryDelayMs ?? (Number(envValue(env, "CY_LAUNCHER_RETRY_MS")) || 500),
     verify: o.verify ?? envValue(env, "CY_LAUNCHER_VERIFY") === "1",
+    nodeMajor: o.nodeMajor,
   };
 }
 
@@ -532,7 +896,7 @@ export async function ensureInstalled(opts = {}) {
   // force：已经装好也重新按 source 装一遍（从 GitHub Release 预装 / 升级用）；source：不查 Hub，直接用这个清单地址或目录
   const force = opts.force === true;
   if (!force) {
-    const cur = await currentTarget(paths, { verify: o.verify });
+    const cur = await usableTarget(o);
     if (cur) return { ...cur, downloaded: false };
   }
   const resolved =
@@ -562,10 +926,16 @@ export async function ensureInstalled(opts = {}) {
     if (await tryLock(paths.lock)) {
       try {
         if (!force) {
-          const again = await currentTarget(paths, { verify: o.verify });
+          const again = await usableTarget(o);
           if (again) return { ...again, downloaded: false };
         }
-        return await install(paths, resolved.source, o);
+        try {
+          return await install(paths, resolved.source, o);
+        } catch (e) {
+          // 这个平台没有单文件程序（如 macOS）：改装 Node 发布包
+          if (!(e instanceof LaunchError) || e.code !== "no-platform") throw e;
+          return await installRelease(o, resolved.source);
+        }
       } finally {
         await fsp.rm(paths.lock, { force: true }).catch(() => {});
       }
@@ -577,10 +947,10 @@ export async function ensureInstalled(opts = {}) {
     // 等持锁的进程放锁，然后用它的结果；它失败了（锁没了、指针还是不可用）就自己再试
     while (lockExists(paths.lock) && Date.now() < deadline) {
       await sleep(200);
-      const t = await currentTarget(paths, { verify: o.verify });
+      const t = await usableTarget(o);
       if (t) return { ...t, downloaded: false };
     }
-    const t = await currentTarget(paths, { verify: o.verify });
+    const t = await usableTarget(o);
     if (t) return { ...t, downloaded: false };
     if (Date.now() >= deadline) {
       throw new LaunchError("lock-timeout", `等另一个进程安装传音程序超时（${paths.lock}）`);
@@ -798,7 +1168,11 @@ export async function ensureCyd(opts) {
       }
       const childEnv = { ...env, CY_HOME: cyHome };
       delete childEnv.CY_NO_AUTOSTART;
-      const child = spawnFn(opts.target, ["cyd", "run"], {
+      const [cydCmd, cydArgs] = commandFor(
+        typeof opts.target === "string" ? { path: opts.target } : opts.target,
+        ["cyd", "run"],
+      );
+      const child = spawnFn(cydCmd, cydArgs, {
         cwd: cyHome,
         env: childEnv,
         detached: true,
@@ -879,8 +1253,9 @@ export function serveSetupError(message, { input = process.stdin, output = proce
 
 /** 运行程序：标准输入输出直接继承，退出码原样返回。 */
 export function runTarget(target, args, env) {
+  const [cmd, cmdArgs] = commandFor(typeof target === "string" ? { path: target } : target, args);
   return new Promise((resolve) => {
-    const child = spawn(target, args, { stdio: "inherit", env, windowsHide: true });
+    const child = spawn(cmd, cmdArgs, { stdio: "inherit", env, windowsHide: true });
     const forward = (sig) => {
       try {
         child.kill(sig);
@@ -891,7 +1266,7 @@ export function runTarget(target, args, env) {
     process.on("SIGINT", forward);
     process.on("SIGTERM", forward);
     child.on("error", (e) => {
-      process.stderr.write(`cy: 无法启动 ${target}：${e.message}\n`);
+      process.stderr.write(`cy: 无法启动 ${cmd}：${e.message}\n`);
       resolve(127);
     });
     child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
@@ -903,8 +1278,10 @@ export function runTarget(target, args, env) {
  */
 export async function prepare(opts = {}) {
   const r = await ensureInstalled(opts);
-  const cyd = await ensureCyd({ ...opts, target: r.path });
-  return { ...r, cyd };
+  const cyd = await ensureCyd({ ...opts, target: r });
+  // command / args：调用方挂 MCP 时用（发布包形态下不是“<程序> mcp”）
+  const [command, args] = commandFor(r, ["mcp"]);
+  return { ...r, cyd, command, args };
 }
 
 export async function main(argv = process.argv.slice(2), opts = {}) {
@@ -912,13 +1289,12 @@ export async function main(argv = process.argv.slice(2), opts = {}) {
   const launcherDir = opts.launcherDir ?? path.dirname(fileURLToPath(import.meta.url));
   const role = argv[0];
   const o = { ...opts, env, launcherDir };
-  const paths = binPaths(o.cyHome ?? cyHomeOf(env), o.platform ?? process.platform);
   if (role === GITHUB_FLAG) return runGithubInstall(argv.slice(1), o);
   if (role === "hook") {
     // 钩子不等下载，也不联网
-    const cur = await currentTarget(paths);
+    const cur = await usableTarget(defaults(o));
     if (!cur) return 0;
-    return runTarget(cur.path, argv, { ...env, CY_LAUNCHER: fileURLToPath(import.meta.url) });
+    return runTarget(cur, argv, { ...env, CY_LAUNCHER: fileURLToPath(import.meta.url) });
   }
   let target;
   try {
@@ -934,16 +1310,19 @@ export async function main(argv = process.argv.slice(2), opts = {}) {
   }
   const childEnv = { ...env, CY_LAUNCHER: fileURLToPath(import.meta.url) };
   if (role === "mcp") {
+    const cyHome = o.cyHome ?? cyHomeOf(env);
+    // 发布包形态没有单文件引导脚本替它提交接入申请：这里做同一件事
+    if (target.kind === "release") autoJoinRelease(target, { ...o, cyHome });
     await ensureCyd({
       env,
-      cyHome: o.cyHome ?? cyHomeOf(env),
-      target: target.path,
+      cyHome,
+      target,
       spawnFn: o.spawnFn,
     });
     // 已经由启动器处理过：不让程序的引导脚本再拉一次（两边各拉一个会多出一个立即退出的 cyd）
     childEnv.CY_NO_AUTOSTART = "1";
   }
-  return runTarget(target.path, argv, childEnv);
+  return runTarget(target, argv, childEnv);
 }
 
 const invokedDirectly = (() => {

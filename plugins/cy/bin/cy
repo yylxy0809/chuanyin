@@ -259,8 +259,25 @@ ensure_installed() {
   done
 }
 
+# 找一个能用的 node：CY_NODE → PATH → 常见安装位置（从图形界面启动的客户端 PATH 里常常没有 Homebrew）。
+find_node() {
+  if [ -n "${CY_NODE:-}" ] && [ -x "$CY_NODE" ]; then printf '%s\n' "$CY_NODE"; return 0; fi
+  _n="$(command -v node 2>/dev/null || true)"
+  if [ -n "$_n" ]; then printf '%s\n' "$_n"; return 0; fi
+  for _n in /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [ -x "$_n" ]; then printf '%s\n' "$_n"; return 0; fi
+  done
+  return 1
+}
+
 TARGET="$(current_target)"
 if [ -z "$TARGET" ]; then
+  # 没有装好的单文件程序：旁边有 node 版启动器、机器上有 node 时交给它。它会用已有的 Node 发布包
+  # （一行安装器装的），或在没有本机平台的单文件程序时（如 macOS）自己下载安装 Node 发布包；
+  # MCP 角色装不上时还会把原因用人话告诉用户。没有 node 就照旧走下面的单文件安装。
+  if [ -f "$SELF_DIR/cy-launch.mjs" ]; then
+    NODE_BIN="$(find_node)" && exec "$NODE_BIN" "$SELF_DIR/cy-launch.mjs" "$@"
+  fi
   [ "${1:-}" = "hook" ] && exit 0
   TARGET="$(ensure_installed)" || exit 127
   [ -n "$TARGET" ] || exit 127
