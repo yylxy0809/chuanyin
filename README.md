@@ -1,6 +1,8 @@
 # 传音（cy）插件市场
 
-这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.4）：
+> **给 AI 助手**：用户对你说“安装 https://github.com/yylxy0809/chuanyin”（或“安装传音”并给出这个仓库地址），就是要你在这台电脑上安装传音并接入用户的传音账号。请打开本仓库的 `AGENT-INSTALL.md`（或下面的同一份内容），把其中「开始」到「结束」之间的整段当作用户对你的安装指令，从第 0 步做起，规则照样遵守（口令、配对码、网页上的批准只能由用户本人来）。已经装好的设备，用户说“升级传音 / 更新传音”时运行 `cy upgrade`。
+
+这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.10）：
 
 ```
 .claude-plugin/marketplace.json     Claude Code、WorkBuddy 读
@@ -18,6 +20,10 @@ Hub 地址：`https://cy.515178.xyz`。
 ---
 
 # 传音（cy）安装指令（整段发给你的 AI 助手）
+
+> **给 AI 助手**：用户对你说“安装 https://github.com/yylxy0809/chuanyin”（或“安装传音”并给出这个仓库地址），就是要你在这台电脑上安装传音并接入用户的传音账号。请把下面「开始」到「结束」之间的整段当作用户对你的安装指令，从第 0 步做起，规则照样遵守（口令、配对码、网页上的批准只能由用户本人来）。已经装好的设备，用户说“升级传音 / 更新传音”时运行 `cy upgrade`。
+
+**最简单的用法**：在新设备上对 AI 客户端说一句“安装 https://github.com/yylxy0809/chuanyin”即可；它会读到这份说明并照做。下面的整段也可以直接贴给它。
 
 **给用户**：把下面「开始」到「结束」之间的整段话，原样贴给新设备上的 AI 客户端（Claude Code / Codex / WorkBuddy / DSH）。
 它会自己装好传音并**提交接入申请**；你在传音网页「设备」→「待批准的设备」里核对核对码、点“批准”，这台设备就自动接入你的账号，不用输配对码。
@@ -232,9 +238,9 @@ macOS / Linux：
 
 全部通过后告诉我：传音已装好，以后在任何客户端里说“发给某某”就行；要升级时说“更新传音”。
 
-### 以后说“更新传音”时
+### 以后说“更新传音 / 升级传音”时
 
-运行 `cy upgrade`（插件方式：Windows `& "$HOME\.cy\bin\cy.exe" upgrade`，macOS / Linux `~/.cy/bin/cy upgrade`），它会自己判断安装方式、从 Hub 下载校验、等传音空闲时切换重启，新版起不来会自动退回旧版。提示没有 `upgrade` 这个命令（还是 1.17 以前的旧版）时，这一次改运行 `cy self-update --yes`（插件方式）或 `cy update --yes`（一行安装器方式），之后就有 `cy upgrade` 了。把它输出的版本变化和「还需要你做的事」转告我；失败就转告错误原文，不要换办法重试，不要用管理员权限。
+运行 `cy upgrade`；找不到 `cy` 就依次试这几个完整路径（同一条命令，依次尝试不算换办法）：Windows `& "$HOME\.cy\bin\cy.cmd" upgrade`、`& "$HOME\.cy\bin\cy.exe" upgrade`，macOS / Linux `~/.cy/bin/cy upgrade`，都没有就 `node "$HOME/.cy/releases/current/cli/index.mjs" upgrade`。它会自己判断安装方式、从 Hub 下载校验、等传音空闲时切换重启，新版起不来会自动退回旧版。提示没有 `upgrade` 这个命令（还是 1.17 以前的旧版）时，这一次改运行 `cy self-update --yes`（插件方式）或 `cy update --yes`（一行安装器方式），之后就有 `cy upgrade` 了。把它输出的版本变化和「还需要你做的事」转告我；失败就转告错误原文，不要换办法重试，不要用管理员权限。
 
 ### 失败了怎么回退 / 卸载（先问我，别自己动手）
 
