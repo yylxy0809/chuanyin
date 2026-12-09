@@ -38,7 +38,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 import { createGunzip, gunzipSync } from "node:zlib";
 
-export const LAUNCHER_VERSION = "1.19.10";
+export const LAUNCHER_VERSION = "1.19.11";
 export const MANIFEST_KIND = "cy-single";
 export const SINGLE_MANIFEST_PATH = "/dl/single-manifest.json";
 export const SINGLE_MANIFEST_FILENAME = "single-manifest.json";
