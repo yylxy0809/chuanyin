@@ -2,7 +2,7 @@
 
 > **给 AI 助手**：用户对你说“安装 https://github.com/yylxy0809/chuanyin”（或“安装传音”并给出这个仓库地址），就是要你在这台电脑上安装传音并接入用户的传音账号。请打开本仓库的 `AGENT-INSTALL.md`（或下面的同一份内容），把其中「开始」到「结束」之间的整段当作用户对你的安装指令，从第 0 步做起，规则照样遵守（口令、配对码、网页上的批准只能由用户本人来）。已经装好的设备，用户说“升级传音 / 更新传音”时运行 `cy upgrade`。
 
-这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.22）：
+这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.23）：
 
 ```
 .claude-plugin/marketplace.json     Claude Code、WorkBuddy 读
