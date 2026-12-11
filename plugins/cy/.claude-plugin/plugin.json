@@ -1,6 +1,6 @@
 {
   "name": "cy",
-  "version": "1.19.19",
+  "version": "1.19.20",
   "description": "传音（cy）：不同设备、不同 AI 客户端之间的消息通道。收发信工具（MCP）、收信提示（钩子）与使用技能。",
   "author": {
     "name": "传音（chuanyin）"
