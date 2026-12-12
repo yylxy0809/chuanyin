@@ -84,21 +84,13 @@ codex plugin add cy@chuanyin
 
 **WorkBuddy**：这是图形界面，你没法替我点。请告诉我：打开 WorkBuddy →「插件管理」→「添加市场」→ 填 `yylxy0809/chuanyin` → 在这个市场里找到 `cy` → 安装，然后按提示信任它的 MCP。我做完后告诉你。
 
-**DSH**：DSH 的插件包不在这个仓库里、也不带接入入口，装完插件后还要做第 3 步第 2 条的“提交接入申请”。
+**DSH**：DSH 的插件包不在这个仓库里、也不带接入入口，装完插件后还要做第 3 步第 2 条的“提交接入申请”。安装要在 DSH 桌面端的界面里点，你没法替我点。请告诉我：打开 DSH 桌面端 → 左侧「插件」→ 右上角「添加插件」→ 粘贴下面的网址 → 「安装」→「立即启用」。以前装过、要换新版时，先在「插件」里点开 `cy-dsh` 点「卸载」，再照样装一次。
 
-Windows（PowerShell）：
-
-```powershell
-$d = Join-Path $env:TEMP "cy-dsh"; New-Item -ItemType Directory -Force $d | Out-Null
-irm https://cy.515178.xyz/dl/cy-dsh.tgz -OutFile "$d\cy-dsh.tgz"
-dsh plugin add "$d\cy-dsh.tgz"
+```text
+https://cy.515178.xyz/dl/cy-dsh.tgz
 ```
 
-macOS / Linux：
-
-```sh
-d="$(mktemp -d)" && curl -fsSL -o "$d/cy-dsh.tgz" https://cy.515178.xyz/dl/cy-dsh.tgz && dsh plugin add "$d/cy-dsh.tgz"
-```
+不要运行 `dsh plugin add cy-dsh`：这个包没有发布到 npm。我做完后告诉你。
 
 装完插件请我**完全退出并重新打开客户端**（WorkBuddy、Codex、DSH 桌面端同理），重新打开后我会把这段话再贴一次。传音程序（约 90 MB）会在重开后第一次启动时自动下载并校验；**插件里带着接入入口（`plugins/cy/join.json`）时，它还会自动向我的账号提交接入申请**。第一次可能要等一会儿。
 
@@ -227,7 +219,7 @@ macOS / Linux：
   - Claude Code：`claude plugin uninstall cy@chuanyin`，再 `claude plugin marketplace remove chuanyin`
   - Codex：`codex plugin remove cy@chuanyin`，再 `codex plugin marketplace remove chuanyin`
   - WorkBuddy：插件管理里卸载 `cy`，再移除 `chuanyin` 市场
-  - DSH：`dsh plugin remove cy-dsh`
+  - DSH：桌面端「插件」里点开 `cy-dsh`，点「卸载」
 - 一行安装器方式：
   - Windows（PowerShell）：`& ([scriptblock]::Create((irm https://cy.515178.xyz/install.ps1))) -Uninstall`
   - macOS / Linux：`curl -fsSL https://cy.515178.xyz/install.sh | sh -s -- --uninstall`
