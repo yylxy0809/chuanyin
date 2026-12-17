@@ -38,7 +38,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 import { createGunzip, gunzipSync } from "node:zlib";
 
-export const LAUNCHER_VERSION = "1.19.35";
+export const LAUNCHER_VERSION = "1.19.36";
 export const MANIFEST_KIND = "cy-single";
 export const SINGLE_MANIFEST_PATH = "/dl/single-manifest.json";
 export const SINGLE_MANIFEST_FILENAME = "single-manifest.json";
@@ -1280,7 +1280,16 @@ export async function prepare(opts = {}) {
   const r = await ensureInstalled(opts);
   const cyd = await ensureCyd({ ...opts, target: r });
   // command / args：调用方挂 MCP 时用（发布包形态下不是“<程序> mcp”）
-  const [command, args] = commandFor(r, ["mcp"]);
+  let [command, args] = commandFor(r, ["mcp"]);
+  // 单文件形态：不把带版本号的 versions/cy-<版本>-<sha>.exe 交给调用方（升级后它会被清理，DSH 重连就起不来）；
+  // 固定入口是启动器 ~/.cy/bin/cy[.exe]，它每次读指针，永远是当前版本。发布包形态 commandFor 给的本来就是 releases/current，不变。
+  if (r.kind !== "release") {
+    const { paths } = defaults(opts);
+    if (fs.existsSync(paths.launcher)) {
+      command = paths.launcher;
+      args = ["mcp"];
+    }
+  }
   return { ...r, cyd, command, args };
 }
 

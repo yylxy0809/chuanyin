@@ -2,7 +2,7 @@
 
 > **给 AI 助手**：用户对你说“安装 https://github.com/yylxy0809/chuanyin”（或“安装传音”并给出这个仓库地址），就是要你在这台电脑上安装传音并接入用户的传音账号。请打开本仓库的 `AGENT-INSTALL.md`（或下面的同一份内容），把其中「开始」到「结束」之间的整段当作用户对你的安装指令，从第 0 步做起，规则照样遵守（口令、配对码、网页上的批准只能由用户本人来）。已经装好的设备，用户说“升级传音 / 更新传音”时运行 `cy upgrade`。
 
-这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.35）：
+这个仓库的根目录就是 **Claude Code、Codex、WorkBuddy 三家共用的插件市场**（市场名 `chuanyin`、插件名 `cy`，版本 1.19.36）：
 
 ```
 .claude-plugin/marketplace.json     Claude Code、WorkBuddy 读
@@ -105,13 +105,13 @@ codex plugin add cy@chuanyin
 
 **WorkBuddy**：这是图形界面，你没法替我点。请告诉我：打开 WorkBuddy →「插件管理」→「添加市场」→ 填 `yylxy0809/chuanyin` → 在这个市场里找到 `cy` → 安装，然后按提示信任它的 MCP。我做完后告诉你。
 
-**DSH**：DSH 的插件包不在这个仓库里、也不带接入入口，装完插件后还要做第 3 步第 2 条的“提交接入申请”。安装要在 DSH 桌面端的界面里点，你没法替我点。请告诉我：打开 DSH 桌面端 → 左侧「插件」→ 右上角「添加插件」→ 粘贴下面的网址 → 「安装」→「立即启用」。以前装过、要换新版时，先在「插件」里点开 `cy-dsh` 点「卸载」，再照样装一次。
+**DSH**：DSH 的插件包不在这个仓库里、也不带接入入口，装完插件后还要做第 3 步第 2 条的“提交接入申请”。先运行 `cy install --clients dsh`（它会在 DSH 的 desktop 配置里写一行 `@chuanyin:registry` 指向 Hub 的 `/npm/`）。安装要在 DSH 桌面端的界面里点，你没法替我点。请告诉我：打开 DSH 桌面端 → 左侧「插件」→ 右上角「添加插件」→ 在“包名或地址”里填下面的包名 → 「安装」→「立即启用」。以后有新版时，在插件页点 `cy-dsh` 一行的「更新」就行；以前用网址装过的，先在「插件」里点开旧的 `cy-dsh` 点「卸载」，再按下面添加 `@chuanyin/cy-dsh`（只做这一次）。
 
 ```text
-https://cy.515178.xyz/dl/cy-dsh.tgz
+@chuanyin/cy-dsh
 ```
 
-不要运行 `dsh plugin add cy-dsh`：这个包没有发布到 npm。我做完后告诉你。
+不要运行 `pnpm add` / `npm i` 或 `dsh plugin add cy-dsh`：包名只在 DSH 界面里填，且必须先跑过 `cy install --clients dsh`（没有那一行 `.npmrc`，包名会去公网 npm 找）。Hub 还没升级、没有插件源时，才改填网址 `https://cy.515178.xyz/dl/cy-dsh.tgz`（装完没有“更新”按钮）。我做完后告诉你。
 
 装完插件请我**完全退出并重新打开客户端**（WorkBuddy、Codex、DSH 桌面端同理），重新打开后我会把这段话再贴一次。传音程序（约 90 MB）会在重开后第一次启动时自动下载并校验；**插件里带着接入入口（`plugins/cy/join.json`）时，它还会自动向我的账号提交接入申请**。第一次可能要等一会儿。
 
